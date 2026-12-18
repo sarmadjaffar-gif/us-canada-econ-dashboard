@@ -8,13 +8,15 @@ Pulls the latest readings from official sources and writes:
 Sources (no API keys needed):
   US      FRED fredgraph.csv (Federal Reserve Bank of St. Louis)
   Canada  Bank of Canada Valet API, Statistics Canada WDS API and table CSV
+  Markets USD/CAD from the Bank of Canada Valet API (FRED DEXCAUS before 2017),
+          bitcoin in USD from Coinbase via FRED (CBBTCUSD)
 
 Usage: python3 refresh_data.py [output_dir]
 If a single source fails, the previous value from data.json is kept and the
 failure is listed under "warnings", so one outage never blanks the page.
 """
 import csv, io, json, sys, urllib.request, zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -82,6 +84,29 @@ def month_end(series):
     return sorted(m.items())
 
 
+def market_history(series, daily_from):
+    """Month-end points before daily_from, every daily point from then on."""
+    return [p for p in month_end(series) if p[0] < daily_from[:7] + "-01"] + [p for p in series if p[0] >= daily_from[:7] + "-01"]
+
+
+def market_block(series, src, unit):
+    """Latest daily close with changes over 1 day, ~1 month, ~1 year and year to date."""
+    d, v = series[-1]
+    by = dict(series)
+
+    def back(days=0, ytd=False):
+        dt = datetime.strptime(d, "%Y-%m-%d")
+        tgt = f"{dt.year - 1}-12-31" if ytd else (dt - timedelta(days=days)).strftime("%Y-%m-%d")
+        prior = [p for p in series if p[0] <= tgt]
+        return prior[-1] if prior else (None, None)
+
+    out = {"date": d, "value": v, "unit": unit, "src": src}
+    for k, ref in (("d1", series[-2] if len(series) > 1 else (None, None)), ("m1", back(30)),
+                   ("y1", back(365)), ("ytd", back(ytd=True))):
+        out[k + "_date"], out[k + "_value"] = ref
+    return out
+
+
 def latest(series, n_back=1):
     d, v = series[-1]
     pd, pv = series[-1 - n_back] if len(series) > n_back else (None, None)
@@ -119,7 +144,8 @@ def gdp_block(real, nom, unit, src, n=8):
 # ---------- build
 def build(old):
     data = {"updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "warnings": []}
-    us, ca, hist = {}, {}, {}
+    us, ca, mkt, hist = {}, {}, {}, {}
+    blocks = {"us": us, "ca": ca, "mkt": mkt}
 
     def step(country, name, fn):
         try:
@@ -127,10 +153,10 @@ def build(old):
         except Exception as e:  # keep the last good value for this piece
             data["warnings"].append(f"{country} {name}: {type(e).__name__}: {e}"[:200])
             if name in old.get(country, {}):
-                (us if country == "us" else ca)[name] = old[country][name]
-            prev = old.get("history", {}).get(name, {}).get(country)
-            if prev:
-                hist.setdefault(name, {})[country] = prev
+                blocks[country][name] = old[country][name]
+            for k, prev in old.get("history", {}).get(name, {}).items():
+                if country == "mkt" or k == country:
+                    hist.setdefault(name, {})[k] = prev
 
     # --- CPI (headline, all items, YoY %)
     def us_cpi():
@@ -209,11 +235,29 @@ def build(old):
         s = statcan_table_series("17100009", "v1")
         ca["pop"] = {**latest(s, 4), "unit": "persons", "src": "Statistics Canada quarterly population estimate (table 17-10-0009, v1)"}
 
+    # --- Markets: USD/CAD and bitcoin (daily; history month-end, daily for the last ~13 months)
+    daily_from = (datetime.now(timezone.utc) - timedelta(days=400)).strftime("%Y-%m-%d")
+
+    def mkt_fx():
+        boc = valet("FXUSDCAD", "2017-01-01")  # BoC daily average rate, published since 2017
+        early = [p for p in fred("DEXCAUS", "2000-01-01") if p[0] < boc[0][0]]  # Fed H.10 noon rate before that
+        s = early + boc
+        mkt["fx"] = market_block(s, "Bank of Canada daily average exchange rate (Valet: FXUSDCAD); before 2017, "
+                                    "Federal Reserve H.10 noon rate (FRED: DEXCAUS)", "CAD per USD")
+        hist["fx"] = {"usdcad": market_history(s, daily_from)}
+
+    def mkt_btc():
+        s = fred("CBBTCUSD", "2015-01-01")
+        mkt["btc"] = market_block(s, "Coinbase bitcoin price, USD, daily close (FRED: CBBTCUSD)", "USD")
+        hist["btc"] = {"usd": market_history(s, daily_from)}
+
     for name in ("cpi", "rate", "money", "gdp", "unemp", "pop"):
         step("us", name, locals()[f"us_{name}"])
         step("ca", name, locals()[f"ca_{name}"])
+    step("mkt", "fx", mkt_fx)
+    step("mkt", "btc", mkt_btc)
 
-    data.update(us=us, ca=ca, history=hist)
+    data.update(us=us, ca=ca, mkt=mkt, history=hist)
     return data
 
 

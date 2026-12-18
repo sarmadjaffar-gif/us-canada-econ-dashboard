@@ -1,6 +1,6 @@
 # US–Canada economic dashboard
 
-A single-page dashboard comparing the United States and Canada on CPI inflation, policy interest rates, money supply, real and nominal GDP (with the last eight quarters and annualized growth), unemployment and population, with history charts for CPI and policy rates since 2000. Styled in maroon and Princeton orange.
+A single-page dashboard comparing the United States and Canada on CPI inflation, policy interest rates, money supply, real and nominal GDP (with the last eight quarters and annualized growth), unemployment and population, with history charts for CPI and policy rates since 2000. It also tracks the USD/CAD exchange rate (since 2000) and the bitcoin price in US dollars (since 2015, log scale), with daily closes for the last year. Styled in maroon and Princeton orange.
 
 ## How it works
 
@@ -29,5 +29,10 @@ To change the look, edit `template.html` (not `index.html`, which is regenerated
 | Nominal GDP | GDP | StatCan v62305783, table 36-10-0104 |
 | Unemployment | UNRATE | StatCan v2062815, table 14-10-0287 |
 | Population | POPTHM | StatCan table 17-10-0009 (v1), CSV download |
+
+| Market | Source |
+|---|---|
+| USD/CAD | Bank of Canada Valet FXUSDCAD (daily average, 2017 on); FRED DEXCAUS (Fed H.10 noon rate) before 2017 |
+| Bitcoin, USD | FRED CBBTCUSD (Coinbase daily close) |
 
 Notes: FRED drops requests with unfamiliar User-Agent strings, so the script sends a curl-style agent. StatCan's WDS API sometimes answers "product not released yet" for some vectors, which is why population comes from the table CSV.
